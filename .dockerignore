@@ -1,0 +1,29 @@
+# Dependencias: se instalan dentro de la imagen con npm ci
+node_modules
+
+# Tests e informes: no hacen falta en producción
+tests
+coverage
+reports
+
+# Control de versiones y CI/CD
+.git
+.gitignore
+.github
+Jenkinsfile
+sonar-project.properties
+docker-compose*.yml
+jenkins
+infra
+
+# Documentación y editor
+*.md
+.vscode
+
+# Secretos
+.env
+*.env
+
+# El propio Dockerfile
+Dockerfile
+.dockerignore
