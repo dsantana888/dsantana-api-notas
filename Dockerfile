@@ -9,7 +9,7 @@ WORKDIR /app
 
 # 1) Dependencias primero (aprovecha la caché de capas de Docker)
 COPY package*.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 
 # 2) Después el código de la aplicación
 COPY src ./src
