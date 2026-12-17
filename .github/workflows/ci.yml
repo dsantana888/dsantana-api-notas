@@ -1,0 +1,89 @@
+# Workflow CI/CD equivalente al Jenkinsfile (NOTAS-7)
+name: CI/CD API de notas
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:            # permite lanzarlo a mano desde la pestaña Actions
+
+permissions:
+  contents: read                # mínimo privilegio: solo lectura del repositorio
+
+env:
+  IMAGE_NAME: dsantana888/api-notas
+  IMAGE_TAG: gha-${{ github.run_number }}   # "latest" lo mantiene solo Jenkins
+
+jobs:
+  test-calidad:
+    name: Test y calidad
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clonar
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0        # historial completo para el análisis de SonarCloud
+
+      - name: Configurar Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Tests con cobertura
+        run: npm test
+
+      - name: Guardar informes (JUnit y cobertura)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: informes-tests
+          path: |
+            reports/
+            coverage/
+
+      - name: Calidad (SonarCloud + Quality Gate)
+        uses: SonarSource/sonarqube-scan-action@v8
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            -Dsonar.host.url=https://sonarcloud.io
+            -Dsonar.organization=dsantana888
+            -Dsonar.projectKey=dsantana888_dsantana-api-notas
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.qualitygate.timeout=300
+
+  docker:
+    name: Build, seguridad y publicación
+    needs: test-calidad                          # solo si tests y calidad pasan
+    if: github.event_name != 'pull_request'      # en los PR no se publica nada
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clonar
+        uses: actions/checkout@v6               # cada job es una máquina nueva
+
+      - name: Build imagen
+        run: docker build -t "$IMAGE_NAME:$IMAGE_TAG" .
+
+      - name: Seguridad (Trivy)
+        uses: aquasecurity/trivy-action@0.35.0  # versión no comprometida en el ataque de marzo de 2026
+        with:
+          image-ref: ${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}
+          version: v0.69.3                       # misma versión fijada que en Jenkins
+          severity: CRITICAL
+          exit-code: '1'
+          ignore-unfixed: true
+
+      - name: Login en DockerHub
+        uses: docker/login-action@v3            # cierra la sesión automáticamente al terminar el job
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Publicar
+        run: docker push "$IMAGE_NAME:$IMAGE_TAG"
