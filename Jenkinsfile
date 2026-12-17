@@ -71,7 +71,23 @@ pipeline {
                 sh 'docker build -t $IMAGE_NAME:$IMAGE_TAG -t $IMAGE_NAME:latest .'
             }
         }
-
+        stage('Seguridad') {
+            steps {
+                // Trivy en contenedor efímero, versión fijada (0.69.3) por el ataque a la cadena de suministro de marzo de 2026
+                sh '''
+                    docker run --rm \
+                      -v /var/run/docker.sock:/var/run/docker.sock \
+                      -v trivy-cache:/root/.cache/ \
+                      aquasec/trivy:0.69.3 image \
+                      --severity CRITICAL \
+                      --exit-code 1 \
+                      --ignore-unfixed \
+                      --skip-version-check \
+                      --no-progress \
+                      $IMAGE_NAME:$IMAGE_TAG
+                '''
+            }
+        }
         stage('Publicar') {
             steps {
                 withCredentials([usernamePassword(
