@@ -9,10 +9,12 @@ reports/
 .env
 *.env
 
-# Terraform (estado local y caché; el .terraform.lock.hcl SÍ se versiona)
+# Terraform (estado local, caché y planes; el .terraform.lock.hcl SÍ se versiona)
 .terraform/
 *.tfstate
 *.tfstate.*
+tfplan
+*.tfplan
 
 # Sistema / editor
 .DS_Store
