@@ -1,41 +1,107 @@
-# API de notas
+# API de notas · CI/CD con Jenkins y GitHub Actions
 
-Aplicación de ejemplo para el trabajo de CESA7000. Es un pequeño servidor HTTP en Node.js, sin dependencias, que hace cálculos sobre notas de 0 a 10.
+[![CI/CD API de notas](https://github.com/dsantana888/dsantana-api-notas/actions/workflows/ci.yml/badge.svg)](https://github.com/dsantana888/dsantana-api-notas/actions/workflows/ci.yml)
 
-## Requisitos
+Trabajo individual de **CESA7000 · Agile Development and Software DevOps** (MISIA). Una API sencilla en Node.js que calcula medias y calificaciones, usada como base para montar un ciclo **CI/CD completo**: tests automatizados, análisis de calidad, imagen Docker, escaneo de seguridad, publicación en DockerHub e infraestructura como código.
 
-Node.js 24.
+- **Repositorio:** https://github.com/dsantana888/dsantana-api-notas
+- **Imagen:** https://hub.docker.com/r/dsantana888/api-notas
+- **Gestión ágil:** Jira (Scrum, 2 sprints, épica NOTAS-1)
 
-## Cómo arrancarla
-
-```
-npm start
-```
-
-El servidor escucha en http://localhost:3000. El puerto se puede cambiar con la variable de entorno `PORT`.
-
-## Rutas
-
-| Ruta | Ejemplo | Respuesta |
-| --- | --- | --- |
-| `/` | `/` | `{"mensaje":"API de notas CESA7000"}` |
-| `/media` | `/media?notas=5,7,9` | `{"media":7,"aprobado":true}` |
-| `/calificacion` | `/calificacion?nota=7.5` | `{"nota":7.5,"calificacion":"Notable"}` |
-
-Las notas se escriben con punto para los decimales (6.5) y, en `/media`, separadas por comas.
-
-Si los datos no son válidos (falta la nota, lista vacía, una nota fuera de 0 a 10, texto en lugar de números), responde con el código 400 y un mensaje de error. Una ruta que no existe devuelve 404, y cualquier método que no sea GET, 405.
-
-## Estructura
+## Arquitectura del pipeline
 
 ```
-src/notas.js      funciones de cálculo: media, aprobado y calificación
-src/server.js     servidor HTTP que publica las funciones
-tests/            algunos tests de ejemplo
+push / PR a main
+      │
+      ├── Jenkins (local, pollSCM cada 5 min)
+      │     Clonar → Test → Calidad (SonarQube) → Quality Gate → Build imagen → Seguridad (Trivy) → Publicar
+      │                                                                                          └─ 1.0.<build> + latest
+      │
+      └── GitHub Actions (nube, en cada push/PR)
+            Test y calidad (SonarCloud + Quality Gate) ──needs──► Build, seguridad y publicación (solo main)
+                                                                                          └─ gha-<run>
 ```
 
-La escala de calificaciones es la habitual: Suspenso (menos de 5), Aprobado (de 5 a menos de 6), Bien (de 6 a menos de 7), Notable (de 7 a menos de 9) y Sobresaliente (9 o más).
+Los dos pipelines hacen lo mismo con el mismo commit. **Solo Jenkins mueve la etiqueta `latest`**; GitHub Actions publica `gha-<run>` para no pisarla.
 
-## Tests
+## Stack
 
-En `tests/notas.test.js` hay tres tests de ejemplo escritos para Jest. El proyecto no incluye Jest ni su configuración: forma parte del trabajo.
+| Área | Herramienta |
+|---|---|
+| Runtime | Node.js 24 (sin dependencias de producción) |
+| Tests | Jest 30 + jest-junit · umbral de cobertura del 80 % |
+| Contenedor | Docker (`node:24-alpine`, usuario no root, HEALTHCHECK) |
+| CI/CD | Jenkins LTS (Jenkinsfile declarativo) y GitHub Actions |
+| Calidad | SonarQube Community (local) y SonarCloud (GitHub) |
+| Seguridad | Trivy **0.69.3** (versión fijada) |
+| Registro | DockerHub |
+| IaC | Terraform + provider `kreuzwerker/docker` |
+
+## Ejecutar en local
+
+```bash
+npm ci
+npm test          # 29 tests (unitarios + integración) con cobertura
+npm start         # API en http://localhost:3000
+```
+
+Ejemplo: `curl "http://localhost:3000/media?notas=7,8,9"` → `{"media":8,"aprobado":true}`
+
+Con Docker:
+
+```bash
+docker build -t api-notas .
+docker run -d -p 3000:3000 --name api-notas api-notas
+```
+
+## Entorno de CI local (Jenkins + SonarQube)
+
+```bash
+docker compose up -d --build
+```
+
+| Servicio | URL | Notas |
+|---|---|---|
+| Jenkins | http://localhost:8081 | Imagen propia con Docker CLI; usa el socket del host |
+| SonarQube | http://localhost:9000 | Misma red de Compose: Jenkins lo alcanza como `http://sonarqube:9000` |
+
+Configuración necesaria en Jenkins: plugins NodeJS, Coverage y SonarQube Scanner; herramienta `node24`; scanner `sonar-scanner`; servidor SonarQube `sonarqube`; credenciales `dockerhub-creds` (usuario + token) y `sonar-token` (secret text). En SonarQube, webhook a `http://jenkins:8080/sonarqube-webhook/` y la subred de Docker en *Allowed addresses* (protección anti-SSRF).
+
+## GitHub Actions
+
+Workflow: `.github/workflows/ci.yml`. Necesita en el repositorio:
+
+- Secretos: `SONAR_TOKEN`, `DOCKERHUB_TOKEN`
+- Variable: `DOCKERHUB_USERNAME`
+
+En pull requests solo se ejecutan los tests y SonarCloud; la publicación queda reservada a `main`.
+
+## Infraestructura como código (Terraform)
+
+Despliega la imagen publicada como contenedor en el Docker local:
+
+```bash
+cd infra
+terraform init
+terraform plan -out=tfplan
+terraform apply tfplan     # API en http://localhost:8090
+terraform destroy
+```
+
+La versión de la imagen se fija en `terraform.tfvars` (`image_tag`), nunca `latest`, para que el despliegue sea reproducible. El `.terraform.lock.hcl` se versiona; el estado y los planes no.
+
+## Seguridad
+
+- Los secretos solo viven en credenciales de Jenkins y en secretos de GitHub; nunca en el repositorio.
+- `docker login --password-stdin` y `docker logout` al terminar.
+- Trivy está fijado a la **0.69.3** por el ataque a la cadena de suministro de marzo de 2026, que afectó a versiones posteriores.
+- `npm ci --ignore-scripts` y descargas con `curl` forzando HTTPS (hallazgos de SonarCloud corregidos).
+- Workflow con `permissions: contents: read`.
+
+## Flujo de trabajo
+
+Una rama por historia de Jira (`feature/NOTAS-n-…`, `fix/…`, `docs/…`), commits con Conventional Commits y la clave de Jira, pull request con revisión y merge a `main`, que está protegida con un ruleset (sin borrados, sin force push y con PR obligatorio).
+
+## Autor
+
+David Santana · MISIA · CESA7000 (prof. Francisco Romero)
