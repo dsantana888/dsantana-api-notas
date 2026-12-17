@@ -47,6 +47,25 @@ pipeline {
             }
         }
 
+        stage('Calidad') {
+            steps {
+                script {
+                    def scannerHome = tool 'sonar-scanner'      // SonarScanner configurado en Jenkins > Tools
+                    withSonarQubeEnv('sonarqube') {             // servidor y token configurados en Jenkins > System
+                        sh "${scannerHome}/bin/sonar-scanner"   // lee sonar-project.properties
+                    }
+                }
+            }
+        }
+
+        stage('Quality Gate') {
+            steps {
+                timeout(time: 5, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true      // espera el webhook de SonarQube; si falla, para el pipeline
+                }
+            }
+        }
+
         stage('Build imagen') {
             steps {
                 sh 'docker build -t $IMAGE_NAME:$IMAGE_TAG -t $IMAGE_NAME:latest .'
